@@ -18,6 +18,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"classnote/internal/imgutil"
 )
 
 var (
@@ -458,32 +460,9 @@ func minInt(a, b int) int {
 
 // Resize 使用最近邻缩放，够用于缩略图与模型输入。
 func Resize(src *image.RGBA, maxW int) *image.RGBA {
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if maxW <= 0 || w <= maxW {
-		return src
-	}
-	ratio := float64(maxW) / float64(w)
-	nw := maxW
-	nh := int(float64(h) * ratio)
-	if nh < 1 {
-		nh = 1
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	for y := 0; y < nh; y++ {
-		sy := int(float64(y) / ratio)
-		if sy >= h {
-			sy = h - 1
-		}
-		for x := 0; x < nw; x++ {
-			sx := int(float64(x) / ratio)
-			if sx >= w {
-				sx = w - 1
-			}
-			dst.SetRGBA(x, y, src.RGBAAt(b.Min.X+sx, b.Min.Y+sy))
-		}
-	}
-	return dst
+	// 面积平均：比原来的最近邻慢一点，但同尺寸下笔画更完整，
+	// 视觉模型与 OCR 都能多认出几行小字。
+	return imgutil.BoxRGBA(src, maxW)
 }
 
 // DHash 计算 64 位差值哈希，用于判断画面是否变化。

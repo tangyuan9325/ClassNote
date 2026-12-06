@@ -41,6 +41,23 @@ export function Topbar() {
   const c = chips(s.status);
   const slots = (s.slots || []).filter((x) => x.slot === 'statusbar');
 
+  // 选中镜片：量一次当前按钮的位置，切换时靠 transform 滑过去。
+  // 比每个按钮各画一块背景更像一块真的玻璃，也比动画宽度便宜。
+  const vsRef = React.useRef(null);
+  const [lens, setLens] = React.useState(null);
+  React.useLayoutEffect(() => {
+    const wrap = vsRef.current;
+    if (!wrap) return;
+    const measure = () => {
+      const btn = wrap.querySelector('button.active');
+      if (!btn) { setLens(null); return; }
+      setLens({ x: btn.offsetLeft, w: btn.offsetWidth });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [s.view, s.page]);
+
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -55,7 +72,12 @@ export function Topbar() {
         </div>
       </div>
       <div className="topbar-right">
-        <div className="view-switch" id="view-switch" title="主页视图">
+        <div className="view-switch" id="view-switch" title="主页视图" ref={vsRef}>
+          <span
+            className={'view-lens' + (lens ? '' : ' off')}
+            aria-hidden="true"
+            style={lens ? { transform: `translateX(${lens.x}px)`, width: lens.w } : undefined}
+          />
           {['live', 'history', 'timetable'].map((v) => (
             <button key={v} data-view={v} className={s.page === 'home' && s.view === v ? 'active' : ''}
               onClick={() => setView(v)}>

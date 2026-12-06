@@ -288,6 +288,29 @@ def run():
             pg.mouse.up()
         check('液态：指针高光与按压弹簧', t_liquid)
 
+        # 19. OCR 强制 CPU：开关可点、测试结果标 CPU、保存后回写
+        def t_ocr_cpu():
+            reset()
+            pg.click('#btn-settings')
+            pg.wait_for_selector('#drawer')
+            pg.wait_for_timeout(400)
+            pg.click('#drawer-tabs button[data-tab="capture"]')
+            pg.wait_for_timeout(400)
+            assert pg.locator('#f-ocrcpu').count() == 1, '缺少强制 CPU 开关'
+            pg.click('label.switch:has(#f-ocrcpu)')
+            pg.wait_for_timeout(200)
+            assert pg.locator('#f-ocrcpu').is_checked()
+            pg.click('#f-ocrtest')
+            pg.wait_for_timeout(1200)
+            txt = pg.inner_text('#f-ocr-result')
+            assert 'CPU' in txt, txt[:80]
+            pg.click('#drawer-save')
+            pg.wait_for_timeout(900)
+            cfg = pg.evaluate("fetch('/api/bootstrap').then(r=>r.json()).then(d=>d.config.config.ocr)")
+            assert cfg.get('forceCpu') is True, cfg
+
+        check('OCR：强制 CPU 开关与识别测试', t_ocr_cpu)
+
         # 收尾截图
         reset()
         pg.screenshot(path=os.path.join(OUTDIR, 'flow-home.png'))

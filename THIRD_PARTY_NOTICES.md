@@ -14,6 +14,16 @@
 | github.com/ysmood/fetchup | v0.2.3 | rod 的下载依赖 | MIT |
 | github.com/ysmood/got | v0.40.0 | rod 的测试依赖 | MIT |
 
+## 包含源代码的第三方组件
+
+| 组件 | 位置 | 用途 | 许可 |
+| --- | --- | --- | --- |
+| [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass) | `frontend/src/components/liquid-glass/`（`glass-card.tsx`、`glass-layer.tsx`、`engine.ts`、`dom-snapshot.ts`） | 用 WebGL2 绘制带真实折射的玻璃卡片；文件按原样复制，未做修改 | MIT |
+
+Liquid Glass 的版权声明为 Copyright (c) 2026 Bilal Abdullah Gürşen，许可原文随源码放在
+`frontend/src/components/liquid-glass/LICENSE`。
+完整许可文本见 <https://github.com/bilalgursen/liquid-glass/blob/main/LICENSE>。
+
 ## 设计借鉴（未包含源代码）
 
 | 项目 | 借鉴内容 | 许可 |

@@ -3,6 +3,8 @@ import { useStore } from '../useStore.js';
 import { toggleLesson, openSettings, openLightbox } from '../store.js';
 import { fmtTime, fmtDur } from '../lib/format.js';
 import { md } from '../lib/md.jsx';
+import { GlassCard } from '../components/liquid-glass/index.js';
+import { usePerfTier } from '../lib/perf.js';
 
 export const visibleSegments = (session) => (session?.segments || [])
   .filter((x) => x.imageFile || x.summary || x.notes || (x.transcript || '').length > 20);
@@ -60,10 +62,12 @@ function SegmentCard({ seg, session }) {
 
 function ReportCard({ session }) {
   const rep = session.report;
+  const tier = usePerfTier();
   if (!rep) return null;
   const open = (type) => window.open(`/api/report-file/${session.id}?type=${type}`, '_blank');
-  return (
-    <article className="card" id="report-card">
+
+  const body = (
+    <>
       <div className="card-top">
         <span className="card-no">课堂报告</span>
         <span className="card-time">{fmtTime(rep.createdAt)}</span>
@@ -79,7 +83,20 @@ function ReportCard({ session }) {
           <button className="btn small" onClick={() => open('html')}>打开 HTML</button>
         </span>
       </div>
-    </article>
+    </>
+  );
+
+  // 低档位不画 WebGL：卡片直接退回原来的 CSS 玻璃。
+  if (tier === 'low') {
+    return <article className="card" id="report-card">{body}</article>;
+  }
+
+  // 报告卡是全应用唯一一张真正的液态玻璃卡片：它盖在时间线上，
+  // 边缘会把背后的画面折射进来（自定义背景时尤其明显）。
+  return (
+    <GlassCard className="card glass-card" id="report-card" tint={0.74} blur={0}>
+      {body}
+    </GlassCard>
   );
 }
 

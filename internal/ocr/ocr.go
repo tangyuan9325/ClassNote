@@ -44,6 +44,10 @@ type Settings struct {
 	Prompt     string `json:"prompt"`
 	TimeoutSec int    `json:"timeoutSec"`
 	MaxChars   int    `json:"maxChars"`
+	// ForceCPU 表示按 CPU 推理来准备这一次识别：图更小、token 更少、超时更宽。
+	// 服务端本身是否真的跑在 CPU 上由它的启动参数决定，这里只是把偏好告诉它
+	// （X-ClassNote-Device），并把请求压到 CPU 扛得住的大小。
+	ForceCPU bool `json:"forceCpu"`
 }
 
 // Normalize 补齐空字段。老配置里没有 OCR 段时也能直接调用。
@@ -60,6 +64,10 @@ func (s Settings) Normalize() Settings {
 	}
 	if s.TimeoutSec <= 0 {
 		s.TimeoutSec = DefaultTimeout
+	}
+	// CPU 上一页 3B 模型要几十秒，默认 90 秒不够用；用户显式设了更大的值就尊重它。
+	if s.ForceCPU && s.TimeoutSec < 180 {
+		s.TimeoutSec = 180
 	}
 	if s.TimeoutSec > 600 {
 		s.TimeoutSec = 600
@@ -112,6 +120,24 @@ func (c *Client) Settings() Settings {
 	return c.s
 }
 
+// Device 返回这一次识别用的设备。ForceCPU 时是 cpu。
+func (c *Client) Device() string {
+	if c != nil && c.s.ForceCPU {
+		return "cpu"
+	}
+	return "gpu"
+}
+
+// MaxImageWidth 返回该设备下合适的送图宽度。
+// CPU 上视觉 token 数随像素线性增长，1152 宽能把一页的耗时压到 1600 宽的一半左右，
+// 而 A4 正文在这个宽度下仍然清楚。
+func (c *Client) MaxImageWidth() int {
+	if c != nil && c.s.ForceCPU {
+		return 1152
+	}
+	return 1600
+}
+
 // Describe 给日志和界面用的一句话描述，不含密钥。
 func (c *Client) Describe() string {
 	if c == nil {
@@ -121,7 +147,7 @@ func (c *Client) Describe() string {
 	if u, err := url.Parse(c.s.BaseURL); err == nil && u.Host != "" {
 		host = u.Host
 	}
-	return fmt.Sprintf("%s @ %s", c.s.Model, host)
+	return fmt.Sprintf("%s @ %s · %s", c.s.Model, host, strings.ToUpper(c.Device()))
 }
 
 // Recognize 识别一张图片（JPEG/PNG 字节）。
@@ -139,6 +165,12 @@ func (c *Client) Recognize(ctx context.Context, img []byte, mime string) (Result
 		mime = "image/jpeg"
 	}
 
+	// CPU 上一页输出 4096 token 要等很久，2000 足够覆盖整页文本（超出会按 MaxChars 截断）。
+	maxTokens := 4096
+	if c.s.ForceCPU {
+		maxTokens = 2048
+	}
+
 	body := map[string]any{
 		"model": c.s.Model,
 		"messages": []any{map[string]any{
@@ -152,7 +184,7 @@ func (c *Client) Recognize(ctx context.Context, img []byte, mime string) (Result
 			},
 		}},
 		"temperature": 0,
-		"max_tokens":  4096,
+		"max_tokens":  maxTokens,
 		"stream":      false,
 	}
 	raw, _ := json.Marshal(body)
@@ -163,6 +195,8 @@ func (c *Client) Recognize(ctx context.Context, img []byte, mime string) (Result
 		return Result{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// 兼容本地服务：认识这个头的会切到 CPU 后端，不认识的直接忽略。
+	req.Header.Set("X-ClassNote-Device", c.Device())
 	if c.s.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.s.APIKey)
 	}

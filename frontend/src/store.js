@@ -56,9 +56,23 @@ export function subscribe(fn) {
   return () => listeners.delete(fn);
 }
 
+// 通知合并到一个微任务里：SSE 一次翻页往往连带 session / slide / status 三条事件，
+// 逐条通知会让 React 在同一帧里连做几次协调。状态本身仍然同步更新（getState 立刻可见），
+// 只是把「告诉订阅者」这一步攒到一起。
+let flushing = false;
+
+function flush() {
+  flushing = false;
+  listeners.forEach((fn) => {
+    try { fn(); } catch (e) { console.error(e); }
+  });
+}
+
 function set(patch) {
   state = typeof patch === 'function' ? patch(state) : { ...state, ...patch };
-  listeners.forEach((fn) => fn());
+  if (flushing) return;
+  flushing = true;
+  queueMicrotask(flush);
 }
 
 export const update = (fn) => set((s) => ({ ...s, ...fn(s) }));
@@ -166,21 +180,72 @@ export function finishOnboarding() {
 
 /* ---------------- 状态轮询 ---------------- */
 
+// 轮询每 2 秒回来一次，其中 level / elapsedSec 一直在变，但它们只影响
+// 音量波形和「已记录多久」，不必让整棵树跟着重算。比一个去掉这两项的指纹。
+function statusSig(st) {
+  if (!st) return '';
+  const s = st.status || {};
+  const ci = st.classIsland || {};
+  const sl = s.slide || {};
+  return [
+    s.running, s.recording, s.speaking, s.level > 0.012, s.segments, s.words, s.sessionId, s.title, s.subject,
+    sl.presenting, sl.index, sl.app,
+    ci.running, ci.inClass, ci.subject, ci.next, ci.nextStart,
+  ].join('|');
+}
+
 export async function refreshStatus() {
   try {
     const status = await api.get('/api/status');
+    if (statusSig(state.status) === statusSig(status)) return;
     set({ status });
     // 首次进入或服务端已在记录时，补拉当前会话，时间线才有内容。
     if (status?.status?.running && !state.session && status.status.sessionId) refreshLiveSession();
   } catch { /* 服务重启中忽略 */ }
 }
 
+// 会话里字段很多，逐字段比较不值当；用一个便宜的指纹判断「有没有变」。
+// 空转的 6 秒轮询因此不会让时间线整条重渲染。
+function sessionSig(sess) {
+  if (!sess) return '';
+  const segs = sess.segments || [];
+  let textLen = 0;
+  let states = '';
+  for (const x of segs) {
+    textLen += (x.notes || '').length + (x.transcript || '').length + (x.summary || '').length;
+    states += (x.status || '') + ',';
+  }
+  return [
+    sess.id, sess.status, sess.endedAt || '', segs.length, textLen, states,
+    (sess.messages || []).length, sess.report?.createdAt || '', sess.stats?.words || 0,
+  ].join('|');
+}
+
 export async function refreshLiveSession() {
   try {
     const d = await api.get('/api/session');
     if (!d.session) return;
+    if (d.live === state.live && sessionSig(d.session) === sessionSig(state.session)) return;
     set({ session: d.session, live: !!d.live });
   } catch { /* ignore */ }
+}
+
+let sessionsAt = 0;
+let sessionsTimer = null;
+
+export function loadSessionsSoon() {
+  const wait = 3000 - (Date.now() - sessionsAt);
+  if (wait <= 0) {
+    sessionsAt = Date.now();
+    loadSessions();
+    return;
+  }
+  if (sessionsTimer) return;
+  sessionsTimer = setTimeout(() => {
+    sessionsTimer = null;
+    sessionsAt = Date.now();
+    loadSessions();
+  }, wait);
 }
 
 export async function loadSessions() {
@@ -538,12 +603,12 @@ function onEvent(type, data) {
   switch (type) {
     case 'session':
       set({ session: data, live: true, askPending: null });
-      loadSessions();
+      loadSessionsSoon();
       break;
     case 'session_ended':
       set({ session: data, live: false, askPending: null });
       refreshStatus();
-      loadSessions();
+      loadSessionsSoon();
       toast('课堂已结束，可生成报告', 'ok');
       break;
     case 'slide':

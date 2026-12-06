@@ -59,6 +59,7 @@ CFG = {
     'ocr': {
         'enabled': True, 'baseUrl': 'http://127.0.0.1:10000/v1', 'model': 'Unlimited-OCR',
         'prompt': 'document parsing.', 'mode': 'fallback', 'timeoutSec': 90, 'maxChars': 6000,
+        'forceCpu': False,
     },
     'capture': {
         'mode': 'auto', 'intervalMs': 800, 'autoOnSlide': True, 'hotkey': 'Ctrl+Alt+S',
@@ -606,7 +607,9 @@ class Handler(BaseHTTPRequestHandler):
             }})
             return
         if p == '/api/ocr/test':
-            self.ok({'ok': True, 'chars': 128, 'elapsedMs': 2400, 'desc': 'Unlimited-OCR · fallback 模式',
+            dev = 'cpu' if CFG['ocr'].get('forceCpu') else 'gpu'
+            self.ok({'ok': True, 'chars': 128, 'elapsedMs': 2400 if dev == 'gpu' else 9800,
+                     'desc': f'Unlimited-OCR · {dev.upper()}', 'device': dev,
                      'text': '曲曲折折的荷塘上面，弥望的是田田的叶子……'})
             return
 

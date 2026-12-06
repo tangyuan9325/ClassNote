@@ -1,0 +1,15 @@
+/*
+ * 只引入 Tailwind 的主题变量与工具类，不引 preflight。
+ *
+ * 玻璃组件（liquid-glass）的宿主元素靠 bg-white/85、rounded-[28px] 这类工具类
+ * 画首帧，而 ClassNote 自己有两万多行样式，preflight 的全量 reset 会把现有排版
+ * 打乱。只留 theme + utilities 两层，工具类都进 @layer，未分层的项目样式天然
+ * 优先，两边互不干扰。
+ */
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+/* 组件里的 dark: 默认跟系统配色走；应用里深浅由 data-theme 决定，映射过去。 */
+@custom-variant dark (&:where([data-theme='graphite'], [data-theme='graphite'] *));

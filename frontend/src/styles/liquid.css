@@ -88,8 +88,11 @@ body::before {
   display: none;
 }
 
+/* 噪点层：原来用 overlay 混合，整屏一层混合模式会让合成器每帧多算一遍，
+   而 5% 的噪点根本看不出混合方式。改成普通半透明，视觉一样，成本归零。 */
 body::after {
-  opacity: .055;
+  opacity: .04;
+  mix-blend-mode: normal;
 }
 
 .backdrop {
@@ -113,8 +116,12 @@ body::after {
 .backdrop-image {
   background-position: center;
   background-repeat: no-repeat;
-  /* 静图慢慢推近，玻璃后面就有东西在动 */
-  animation: bg-drift 46s ease-in-out infinite alternate;
+  /*
+   * 原来这里有一个 46 秒的缓慢推镜。整屏图片每帧移动，会让上面所有
+   * backdrop-filter 面板每帧重新取样、重新模糊一次——核显上直接掉一半帧。
+   * 静图本来就不该动：把位移定死在 1.02，画面稳定，合成器也不用再忙。
+   */
+  transform: scale(1.02) translateZ(0);
 }
 
 .backdrop-scrim {
@@ -138,6 +145,11 @@ body::after {
 @keyframes bg-drift {
   from { transform: scale(1.02) translate3d(0, 0, 0); }
   to   { transform: scale(1.08) translate3d(-1%, -1%, 0); }
+}
+
+/* 视频背景：只在确实需要时才让画面动起来（见 §10 的档位规则） */
+html[data-bg="video"] .backdrop-media {
+  will-change: auto;
 }
 
 /* 有自定义背景时，玻璃再透一点，让画面能透上来 */
@@ -189,7 +201,6 @@ html[data-bg="video"] .main {
 [data-liquid] {
   position: relative;
   isolation: isolate;
-  will-change: scale;
 }
 
 /* 指针经过时的高光：跟随位置，像玻璃表面的一盏灯 */
@@ -208,11 +219,16 @@ html[data-bg="video"] .main {
   );
   opacity: 0;
   transition: opacity .28s var(--g-ease);
-  mix-blend-mode: soft-light;
+  will-change: opacity;
 }
 
 [data-liquid].liquid-hover::after {
   opacity: 1;
+}
+
+/* 未悬停时不占合成层：几百个按钮各留一层，显存吃不消 */
+[data-liquid]:not(.liquid-hover)::after {
+  will-change: auto;
 }
 
 [data-theme="graphite"] [data-liquid]::after,
@@ -223,7 +239,6 @@ html[data-bg="video"] .main {
     rgba(255, 255, 255, .08) 46%,
     transparent 72%
   );
-  mix-blend-mode: screen;
 }
 
 /* 按住时边缘收紧，像被指腹压了一下 */
@@ -848,4 +863,284 @@ html[data-bg="video"] .panel {
 [data-theme="forest"][data-bg="image"] .card,
 [data-theme="forest"][data-bg="video"] .card {
   background-color: rgba(31, 32, 34, .70);
+}
+
+/* ============================================================
+   8. 合成预算：把「贵」的效果收敛到最外层
+   ------------------------------------------------------------
+   核显的性能几乎全花在合成上：每个 backdrop-filter 都要把背后的画面
+   读回来、做一次高斯模糊，再合成。时间线里十几张卡片各来一次，帧时间
+   立刻翻倍。这里的做法是——
+
+   · 只有最外层容器（主区 / 侧栏 / 检查器 / 顶栏 / 弹窗）做背景模糊；
+   · 内层卡片改成近乎不透明的色块，视觉上几乎看不出差别；
+   · 模糊半径、饱和度按设备档位降级。
+   ============================================================ */
+
+/* 8.1 内层卡片不再单独模糊 */
+.card,
+.hist-card,
+.preset,
+.icc-box,
+.theme-card,
+.theme-tile,
+.chat-row,
+.env-row,
+.np-preset,
+.np-card,
+.theme-editor,
+.hist-chat-list .q,
+.hist-chat-list .a,
+.market-toolbar input,
+.store-toolbar input,
+.bg-choice,
+.seg-item {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: color-mix(in srgb, var(--g-panel) 92%, var(--g-base));
+}
+
+/* 8.2 外层只留一层模糊；brightness 那一道是白给的开销，去掉 */
+.topbar,
+.rail,
+.inspector,
+.panel,
+.drawer,
+.shot-card,
+.ob-card,
+.main {
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+}
+
+/* 8.3 档位：模糊半径 */
+:root { --g-blur: 18px; }
+html[data-perf="balanced"] { --g-blur: 11px; }
+html[data-perf="low"] { --g-blur: 0px; }
+
+html[data-perf="low"] .topbar,
+html[data-perf="low"] .rail,
+html[data-perf="low"] .inspector,
+html[data-perf="low"] .panel,
+html[data-perf="low"] .drawer,
+html[data-perf="low"] .shot-card,
+html[data-perf="low"] .ob-card,
+html[data-perf="low"] .main {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: color-mix(in srgb, var(--g-float) 94%, var(--g-base));
+}
+
+html[data-perf="low"] .drawer-mask {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(18, 16, 14, .5);
+}
+
+html[data-perf="balanced"] .drawer-mask {
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* 8.4 低档关掉装饰性动效与指针高光 */
+html[data-perf="low"] [data-liquid]::after { display: none; }
+html[data-perf="low"] [data-liquid] { transition: none !important; }
+html[data-perf="low"] .view,
+html[data-perf="low"] .card,
+html[data-perf="low"] .hist-card,
+html[data-perf="low"] .seg-item {
+  animation: none !important;
+}
+
+/* 切到后台：所有装饰动画停住，回来再继续 */
+html[data-hidden="1"] *,
+html[data-hidden="1"] *::before,
+html[data-hidden="1"] *::after {
+  animation-play-state: paused !important;
+}
+
+/* ============================================================
+   9. 动效：只用合成器友好的属性
+   ------------------------------------------------------------
+   transform / opacity 不会触发重排重绘；颜色、阴影、宽高会。
+   卡片的悬停位移与入场都只碰这两样。
+   ============================================================ */
+
+/* 视图进入：淡入 + 4px 上浮。只在新视图挂载时播一次 */
+@keyframes view-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+
+.view:not([hidden]) {
+  animation: view-in .28s var(--g-ease) both;
+}
+
+/* 历史网格是一次性挂载的，错峰进入才不会齐刷刷一跳；
+   时间线是逐条长出来的，再延迟就挡了内容本身。 */
+.history-grid > .hist-card:nth-child(1) { animation-delay: 0ms; }
+.history-grid > .hist-card:nth-child(2) { animation-delay: 22ms; }
+.history-grid > .hist-card:nth-child(3) { animation-delay: 44ms; }
+.history-grid > .hist-card:nth-child(4) { animation-delay: 66ms; }
+.history-grid > .hist-card:nth-child(5) { animation-delay: 88ms; }
+.history-grid > .hist-card:nth-child(n+6) { animation-delay: 110ms; }
+
+.history-grid > .hist-card {
+  animation: view-in .34s var(--g-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view:not([hidden]),
+  .history-grid > .hist-card {
+    animation: none !important;
+  }
+}
+
+/* ============================================================
+   10. liquid-glass 卡片
+   ------------------------------------------------------------
+   官方 GlassCard 自带圆角与阴影；这里只把圆角对齐到应用的 20px，
+   并让它在低档位下退回原来的 CSS 卡片（WebGL 一次都不画）。
+   ============================================================ */
+
+.glass-card {
+  border-radius: 20px !important;
+  overflow: hidden;
+}
+
+.glass-card > * { position: relative; }
+
+/* 玻璃画出来之后，卡片本身的背景/边框由组件接管；内容层要浮在上面 */
+.glass-card[data-glass-ready] > :not(canvas):not(span[aria-hidden]) {
+  z-index: 1;
+}
+
+/* ============================================================
+   11. 纯色底上不做无意义的背景模糊
+   ------------------------------------------------------------
+   没有自定义背景时，面板背后就是一块纯色——模糊它得到的还是同样的颜色，
+   等于白花一次全屏取样。只有在图片/视频背景时，模糊才真的产生画面。
+   ============================================================ */
+html[data-bg="solid"] .topbar,
+html[data-bg="solid"] .rail,
+html[data-bg="solid"] .inspector,
+html[data-bg="solid"] .panel,
+html[data-bg="solid"] .main,
+html[data-bg="solid"] .side,
+html[data-bg="solid"] .composer-wrap,
+html[data-bg="solid"] .live-hero,
+html[data-bg="solid"] .btn,
+html[data-bg="solid"] .icon-btn,
+html[data-bg="solid"] .chip,
+html[data-bg="solid"] .tag,
+html[data-bg="solid"] .seg,
+html[data-bg="solid"] .rail-item,
+html[data-bg="solid"] .rail-start,
+html[data-bg="solid"] .chat-row,
+html[data-bg="solid"] .env-row,
+html[data-bg="solid"] .np-preset,
+html[data-bg="solid"] .np-card,
+html[data-bg="solid"] .theme-editor,
+html[data-bg="solid"] .theme-card,
+html[data-bg="solid"] .theme-tile,
+html[data-bg="solid"] .preset,
+html[data-bg="solid"] .icc-box,
+html[data-bg="solid"] .msg,
+html[data-bg="solid"] .bubble,
+html[data-bg="solid"] .dsw-card,
+html[data-bg="solid"] .market-toolbar input,
+html[data-bg="solid"] .store-toolbar input {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 弹窗例外：它们盖在页面内容上，模糊是「内容还在下面」的唯一线索 */
+html[data-bg="solid"] .drawer,
+html[data-bg="solid"] .shot-card,
+html[data-bg="solid"] .ob-card {
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+}
+
+/* ============================================================
+   12. 音量波形：把 layout 动画换成合成动画
+   ------------------------------------------------------------
+   原来是 12 根柱子同时改 height，每秒 60 次重排整块 hero 区。
+   改成 scaleY 之后，动画完全落在合成器上，主线程一点都不用管。
+   ============================================================ */
+.wave span {
+  height: 100%;
+  transform-origin: 50% 100%;
+  animation-name: wave-scale;
+  transform: scaleY(.18);
+}
+
+@keyframes wave-scale {
+  0%, 100% { transform: scaleY(.18); }
+  50%      { transform: scaleY(.92); }
+}
+
+.wave.quiet span {
+  transform: scaleY(.12);
+  opacity: .25;
+}
+
+/* ============================================================
+   13. 顶栏视图切换的滑动镜片
+   ------------------------------------------------------------
+   原来选中项直接换一块背景，切换时是硬跳。现在镜片用 transform 滑过去，
+   走的是合成器；宽度也只在两个按钮宽度不同时才变。
+   ============================================================ */
+.view-switch {
+  position: relative;
+}
+
+.view-switch .view-lens {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: 0;
+  border-radius: 11px;
+  background-color: var(--g-float);
+  border: 1px solid var(--g-edge);
+  box-shadow:
+    inset 0 1px 0 var(--g-spec),
+    0 1px 3px rgba(48, 42, 33, .08);
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    transform .38s var(--g-spring),
+    width .24s var(--g-ease),
+    opacity .18s linear;
+}
+
+.view-switch .view-lens.off {
+  opacity: 0;
+}
+
+.view-switch button {
+  position: relative;
+  z-index: 1;
+  background-color: transparent;
+}
+
+.view-switch button.active {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.view-switch button:hover:not(.active) {
+  background-color: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+html[data-perf="low"] .view-switch .view-lens {
+  transition: none;
+}
+
+/* DSH 骨架下切换器内边距是 2px，镜片跟着收进去 */
+html[data-ui="dsh"] .view-switch .view-lens {
+  top: 2px;
+  bottom: 2px;
+  border-radius: var(--dsw-radius-sm, 11px);
 }

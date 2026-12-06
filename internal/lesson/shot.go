@@ -76,10 +76,15 @@ func (e *Engine) QuickShot(ctx context.Context) (*ShotResult, error) {
 
 	id := fmt.Sprintf("shot-%s", time.Now().Format("20060102-150405"))
 	name := id + ".jpg"
-	if err := capture.SaveImage(snap.Image, filepath.Join(capDir, name), quality); err != nil {
+	// 只编码一次：以前是 SaveImage 编码一遍写盘、EncodeJPEG 再编码一遍送模型，
+	// 同一张 1600×900 的图白花了 30ms 和一份内存。
+	imgRaw, encErr := capture.EncodeJPEG(snap.Image, quality)
+	if encErr != nil || len(imgRaw) == 0 {
+		return nil, fmt.Errorf("编码截图失败：%w", encErr)
+	}
+	if err := os.WriteFile(filepath.Join(capDir, name), imgRaw, 0o644); err != nil {
 		return nil, fmt.Errorf("保存截图失败：%w", err)
 	}
-	imgRaw, _ := capture.EncodeJPEG(snap.Image, quality)
 
 	out := &ShotResult{
 		ID: id, At: time.Now(), Width: snap.Width, Height: snap.Height,
@@ -88,7 +93,7 @@ func (e *Engine) QuickShot(ctx context.Context) (*ShotResult, error) {
 
 	// 1) 本地 OCR：拿到文字，视觉模型没开时它就是唯一依据。
 	if len(imgRaw) > 0 && e.wantOCR("") {
-		if res, err := e.recognizeImage(ctx, imgRaw, fmt.Sprintf("%016x", snap.Hash)); err == nil {
+		if res, err := e.recognizeImage(ctx, e.ocrImage(imgRaw), fmt.Sprintf("%016x", snap.Hash)); err == nil {
 			out.OCRText, out.OCRMs = res.Text, res.LatencyMS
 			if res.Truncated {
 				out.Warning = "识别文字过长，已截断"

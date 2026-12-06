@@ -336,6 +336,14 @@ export function CaptureTab({ cfg, set, save, s }) {
           <option value="fallback">兜底：PPT 读不到文字时才识别（推荐）</option>
           <option value="always">每页都识别：补手写批注与图片里的字</option>
         </select></label>
+      <div className="switch-row">
+        <div>
+          <div className="label">强制 CPU 推理</div>
+          <div className="sub">没有独显、或想让显卡留给别的程序时打开：送图缩到 1152 宽、输出上限减半、超时放宽到 180 秒，整体慢一些但更稳</div>
+        </div>
+        <label className="switch"><input type="checkbox" id="f-ocrcpu" checked={!!o.forceCpu}
+          onChange={(e) => set('ocr.forceCpu', e.target.checked)} /><i></i></label>
+      </div>
       <div className="field-row two">
         <label className="field"><span>超时（秒）</span>
           <input id="f-ocrto" type="number" min="5" max="600" value={o.timeoutSec || 90}
@@ -351,10 +359,10 @@ export function CaptureTab({ cfg, set, save, s }) {
         try {
           const d = await api.post('/api/ocr/test');
           if (d.ok) {
-            const head = `识别成功 · ${d.chars} 字 · ${(d.elapsedMs / 1000).toFixed(1)} 秒`;
+            const head = `识别成功 · ${d.chars} 字 · ${(d.elapsedMs / 1000).toFixed(1)} 秒 · ${d.device === 'cpu' ? 'CPU' : 'GPU'}`;
             setTest({ text: `${head}\n${d.desc || ''}\n\n${(d.text || '（画面里没有文字）').slice(0, 200)}`, cls: 'ok' });
           } else {
-            setTest({ text: `失败：${d.error || '未知错误'}\n${d.desc || ''}`, cls: 'err' });
+            setTest({ text: `失败：${d.error || '未知错误'}\n${d.desc || ''}${d.device ? ` · ${d.device === 'cpu' ? 'CPU' : 'GPU'}` : ''}`, cls: 'err' });
           }
         } catch (e) { setTest({ text: e.message, cls: 'err' }); }
       }}>测试识别（截当前屏幕）</button>

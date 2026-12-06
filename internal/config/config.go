@@ -186,6 +186,10 @@ type OCRConfig struct {
 	Mode       string `json:"mode"`       // fallback：PPTX 没文字时才用 | always：每页都用，补手写与图片里的字
 	TimeoutSec int    `json:"timeoutSec"` // 单页识别超时
 	MaxChars   int    `json:"maxChars"`   // 送入分析的最长字符数
+	// ForceCPU 让识别按 CPU 推理来跑：请求会带上 X-ClassNote-Device: cpu，
+	// 送进去的图缩到 1152 宽（CPU 上视觉 token 的数量直接决定耗时），
+	// 超时也放宽到 180 秒。没有独显的机器打开它，识别慢一点但不会把显存打爆。
+	ForceCPU bool `json:"forceCpu,omitempty"`
 }
 
 // CaptureConfig 描述截图行为。

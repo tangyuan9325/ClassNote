@@ -1,5 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import './styles/glass-kit.css';
 import './styles/app.css';
 import './styles/dsh.css';
 import './styles/glass.css';

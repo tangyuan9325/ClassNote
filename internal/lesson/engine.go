@@ -19,6 +19,7 @@ import (
 	"classnote/internal/audio"
 	"classnote/internal/capture"
 	"classnote/internal/config"
+	"classnote/internal/imgutil"
 	"classnote/internal/llm"
 	"classnote/internal/logx"
 	"classnote/internal/ocr"
@@ -133,7 +134,25 @@ func ocrSettings(c config.OCRConfig) ocr.Settings {
 		Enabled: c.Enabled, BaseURL: c.BaseURL, APIKey: c.APIKey,
 		Model: c.Model, Prompt: c.Prompt,
 		TimeoutSec: c.TimeoutSec, MaxChars: c.MaxChars,
+		ForceCPU: c.ForceCPU,
 	}
+}
+
+// ocrImage 按当前识别设备把图压到合适大小。
+// CPU 推理的耗时基本跟像素数成正比，1152 宽能把一页从半分钟压到十几秒，
+// 而正文在这个宽度下仍然清楚。
+func (e *Engine) ocrImage(raw []byte) []byte {
+	e.mu.Lock()
+	cli := e.ocrCli
+	e.mu.Unlock()
+	if cli == nil || cli.Device() != "cpu" || len(raw) == 0 {
+		return raw
+	}
+	out, _, _, err := imgutil.FitJPEG(raw, cli.MaxImageWidth(), 80)
+	if err != nil || len(out) == 0 {
+		return raw
+	}
+	return out
 }
 
 // SetOCR 替换识别客户端（配置变更时由 Update 调用）。
@@ -1085,7 +1104,7 @@ func (e *Engine) analyze(segID string) {
 	}
 	ocrText, ocrMs := "", 0
 	if len(imgRaw) > 0 && e.wantOCR(boardText) {
-		res, err := e.recognizeImage(ctx, imgRaw, seg.SHA)
+		res, err := e.recognizeImage(ctx, e.ocrImage(imgRaw), seg.SHA)
 		switch {
 		case err != nil && !errors.Is(err, errOCROff):
 			logx.Debugf("lesson", "第 %d 页画面识别跳过：%v", slideIndex, err)

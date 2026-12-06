@@ -8,6 +8,7 @@ import (
 
 	"classnote/internal/capture"
 	"classnote/internal/config"
+	"classnote/internal/imgutil"
 	"classnote/internal/lesson"
 	"classnote/internal/logx"
 	"classnote/internal/ocr"
@@ -19,6 +20,7 @@ func ocrConfig(c config.OCRConfig) ocr.Settings {
 		Enabled: c.Enabled, BaseURL: c.BaseURL, APIKey: c.APIKey,
 		Model: c.Model, Prompt: c.Prompt,
 		TimeoutSec: c.TimeoutSec, MaxChars: c.MaxChars,
+		ForceCPU: c.ForceCPU,
 	}
 }
 
@@ -85,20 +87,26 @@ func (s *Server) handleOCRTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, fmt.Errorf("编码截图失败：%w", err))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(cfg.OCR.TimeoutSec+10)*time.Second)
+	// CPU 模式先把图缩到该设备合适的宽度，再送过去。
+	if cli.Device() == "cpu" {
+		if small, _, _, e2 := imgutil.FitJPEG(raw, cli.MaxImageWidth(), 80); e2 == nil && len(small) > 0 {
+			raw = small
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(cli.Settings().TimeoutSec+10)*time.Second)
 	defer cancel()
 	start := time.Now()
 	res, err := cli.Recognize(ctx, raw, "image/jpeg")
 	if err != nil {
 		logx.Warnf("ocr", "测试识别失败: %v", err)
 		writeJSON(w, map[string]any{
-			"ok": false, "desc": cli.Describe(), "error": err.Error(),
+			"ok": false, "desc": cli.Describe(), "device": cli.Device(), "error": err.Error(),
 			"elapsedMs": int(time.Since(start).Milliseconds()),
 		})
 		return
 	}
 	writeJSON(w, map[string]any{
-		"ok": true, "desc": cli.Describe(), "text": res.Text, "chars": res.Chars,
+		"ok": true, "desc": cli.Describe(), "device": cli.Device(), "text": res.Text, "chars": res.Chars,
 		"elapsedMs": int(time.Since(start).Milliseconds()), "truncated": res.Truncated,
 	})
 }
