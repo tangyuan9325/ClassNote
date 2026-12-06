@@ -1,4 +1,6 @@
-// 与本地服务通信
+// 与本地服务通信。
+// 所有请求都带 Content-Type，鉴权走 X-ClassNote-Token（cookie 或 localStorage）。
+
 function readCookie(name) {
   const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
   return m ? decodeURIComponent(m[1]) : '';
@@ -9,7 +11,9 @@ export function authToken() {
 }
 
 async function request(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  // FormData 让浏览器自己带 boundary，手写的 Content-Type 会把上传弄坏。
+const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+const headers = { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...(options.headers || {}) };
   const tok = authToken();
   if (tok) headers['X-ClassNote-Token'] = tok;
   const res = await fetch(path, { ...options, headers });
@@ -17,7 +21,6 @@ async function request(path, options = {}) {
   const data = type.includes('json') ? await res.json().catch(() => ({})) : await res.text();
   if (!res.ok) {
     const msg = (data && data.error) || (typeof data === 'string' ? data : `请求失败 ${res.status}`);
-    // 带上状态码与业务码：调用方要能分辨「输入错了」和「版本不兼容」。
     const err = new Error(msg);
     err.status = res.status;
     err.code = (data && data.code) || '';
@@ -31,27 +34,32 @@ async function request(path, options = {}) {
 export const api = {
   get: (p) => request(p),
   post: (p, body = {}) => request(p, { method: 'POST', body: JSON.stringify(body) }),
+  postForm: (p, form) => request(p, { method: 'POST', body: form }),
   del: (p) => request(p, { method: 'DELETE' }),
 };
 
-export function connectEvents(handlers) {
+const EVENT_TYPES = [
+  'session', 'session_ended', 'slide', 'transcript', 'analysis', 'segment_status',
+  'report', 'error', 'class_state', 'auto_start', 'auto_stop', 'icc', 'classisland',
+  'test', 'ui_command', 'dsh_log', 'asr_model', 'update_progress',
+  'quick_shot', 'shot_error', 'shot_started',
+  'agent_step', 'agent_tool', 'agent_tool_result', 'agent_approval', 'agent_final', 'agent_error',
+];
+
+export function connectEvents(dispatch) {
   let es;
   try {
     es = new EventSource('/api/events');
-  } catch (e) {
+  } catch {
     return () => {};
   }
-  const types = ['session', 'session_ended', 'slide', 'transcript', 'analysis', 'segment_status',
-    'report', 'error', 'class_state', 'auto_start', 'auto_stop', 'icc', 'classisland', 'test',
-    'ui_command', 'dsh_log', 'asr_model', 'update_progress', 'quick_shot', 'shot_error', 'shot_started'];
-  for (const t of types) {
+  for (const t of EVENT_TYPES) {
     es.addEventListener(t, (ev) => {
       let payload = {};
-      try { payload = JSON.parse(ev.data); } catch (e) { /* ignore */ }
-      const h = handlers[t] || handlers['*'];
-      if (h) h(payload.data !== undefined ? payload.data : payload, payload);
+      try { payload = JSON.parse(ev.data); } catch { /* 忽略坏帧 */ }
+      dispatch(t, payload.data !== undefined ? payload.data : payload, payload);
     });
   }
-  es.onerror = () => { /* EventSource 会自动重连 */ };
+  es.onerror = () => { /* EventSource 自动重连 */ };
   return () => es.close();
 }

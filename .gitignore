@@ -32,3 +32,13 @@ desktop.ini
 integrations/**/bin/
 integrations/**/obj/
 integrations/**/dist/
+
+# 前端交互层（React + Vite）源码在 frontend/，构建产物输出到 web/
+frontend/node_modules/
+frontend/dist/
+
+# 校验脚本的临时产出
+verify/__pycache__/
+verify/screens/
+verify/*.png
+verify/button-report.json

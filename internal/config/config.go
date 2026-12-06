@@ -253,6 +253,19 @@ type CustomTheme struct {
 	Vars map[string]string `json:"vars"`
 }
 
+// BackgroundConfig 是自定义背景：在内置纯色之外，允许用一张图片或一段视频。
+//
+// 只存文件名不存绝对路径，程序目录整体搬走后还能找得到；文件本身放在
+// data/background/ 下，由 /api/ui/background/file 提供。
+type BackgroundConfig struct {
+	Kind    string `json:"kind"`           // none | image | video
+	File    string `json:"file,omitempty"` // data/background 下的文件名
+	Opacity int    `json:"opacity"`        // 0-100，媒体自身不透明度
+	Dim     int    `json:"dim"`            // 0-100，压暗遮罩，保证前景字看得清
+	Blur    int    `json:"blur"`           // 0-40 px，背景虚化
+	Fit     string `json:"fit"`            // cover | contain
+}
+
 type UIConfig struct {
 	Theme            string        `json:"theme"` // claude | graphite | mist | forest 或自定义 ID
 	Accent           string        `json:"accent"`
@@ -267,6 +280,8 @@ type UIConfig struct {
 	// 取反命名是刻意的：借鉴别人的设计要写清来源，零值必须是「显示」，
 	// 老配置文件里没有这个字段时才不会默默把标注关掉。
 	HideStyleNotice bool `json:"hideStyleNotice,omitempty"`
+	// Background 是用户换上的图片/视频背景；Kind=none 时用内置纯色。
+	Background BackgroundConfig `json:"background"`
 }
 
 // AgentConfig 控制本地 Agent 与插件。
@@ -368,6 +383,7 @@ func Default() Config {
 			Density:       "comfortable",
 			FontScale:     100,
 			Style:         "legacy",
+			Background:    BackgroundConfig{Kind: "none", Opacity: 100, Dim: 35, Blur: 0, Fit: "cover"},
 		},
 	}
 }
@@ -441,6 +457,44 @@ func normalizeOCR(o *OCRConfig) {
 	if o.MaxChars < 200 {
 		o.MaxChars = 200
 	}
+}
+
+// normalizeBackground 把背景设置收进合法区间。
+//
+// 这里的值会直接进 CSS（filter/opacity），不合法的数字会让整个页面糊成一片，
+// 所以在入口就把范围卡死，而不是指望前端每个入口都传对。
+func normalizeBackground(b *BackgroundConfig) {
+	if b.Kind != "image" && b.Kind != "video" {
+		b.Kind = "none"
+	}
+	if b.Kind == "none" {
+		b.File = ""
+	}
+	// 只允许 data/background 下的纯文件名：挡掉 ../ 与绝对路径。
+	b.File = strings.TrimSpace(b.File)
+	if strings.ContainsAny(b.File, `/\`) || strings.Contains(b.File, "..") {
+		b.File = ""
+		b.Kind = "none"
+	}
+	if b.Kind != "none" && b.File == "" {
+		b.Kind = "none"
+	}
+	b.Opacity = clampInt(b.Opacity, 0, 100)
+	b.Dim = clampInt(b.Dim, 0, 100)
+	b.Blur = clampInt(b.Blur, 0, 40)
+	if b.Fit != "contain" {
+		b.Fit = "cover"
+	}
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 func (c *Config) normalize() {
@@ -520,6 +574,7 @@ func (c *Config) normalize() {
 	if c.UI.Style != "dsh" && c.UI.Style != "legacy" {
 		c.UI.Style = "legacy"
 	}
+	normalizeBackground(&c.UI.Background)
 	if c.Agent.MaxSteps <= 0 || c.Agent.MaxSteps > 12 {
 		c.Agent.MaxSteps = 6
 	}

@@ -1,0 +1,851 @@
+/* ============================================================
+   ClassNote · Liquid 界面层（最后加载）
+   ------------------------------------------------------------
+   三件事：
+   1. 纯色米白 / 黑灰底，以及可选的图片、视频背景；
+   2. 居中的设置面板（左导航 + 右内容）；
+   3. 液态玻璃动效：指针高光、按压弹簧、选中项滑移、面板升起。
+
+   材质语言参照 bilalgursen/liquid-glass（MIT）：玻璃体 + 高光边 +
+   镜面反射 + 弹簧形变。此处按 ClassNote 的原生栈重写，不引依赖。
+   ============================================================ */
+
+:root {
+  /* 背景纯色：米白 */
+  --g-base: #e8e2d4;
+  --bg-veil: rgba(247, 244, 237, .66);
+  --bg-ink-veil: rgba(12, 12, 13, .58);
+
+  /* 玻璃在纯色底上要比在彩底上更实一点，否则字会发飘 */
+  --g-panel: rgba(255, 255, 255, .80);
+  --g-panel-2: rgba(255, 255, 255, .62);
+  --g-float: rgba(255, 253, 248, .93);
+  --g-sunken: rgba(237, 232, 221, .68);
+  --g-spec: rgba(255, 255, 255, .96);
+  --g-inner: rgba(255, 255, 255, .44);
+  --g-rim: rgba(255, 255, 255, .78);
+  --g-edge: rgba(31, 30, 29, .085);
+  --g-edge-2: rgba(31, 30, 29, .05);
+  --g-shadow: rgba(48, 42, 33, .16);
+  --g-shadow-lg: rgba(48, 42, 33, .24);
+  --g-blur: 22px;
+  --g-sat: 165%;
+  --g-ease: cubic-bezier(.3, .7, 0, 1);
+  --g-spring: cubic-bezier(.2, 1.18, .32, 1);
+}
+
+[data-theme="graphite"] {
+  --g-base: #161718;
+  --bg-veil: rgba(10, 10, 11, .6);
+  --g-panel: rgba(31, 32, 34, .74);
+  --g-panel-2: rgba(37, 38, 40, .6);
+  --g-float: rgba(40, 41, 43, .94);
+  --g-sunken: rgba(255, 255, 255, .045);
+  --g-spec: rgba(255, 255, 255, .22);
+  --g-inner: rgba(255, 255, 255, .06);
+  --g-rim: rgba(255, 255, 255, .14);
+  --g-edge: rgba(255, 255, 255, .09);
+  --g-edge-2: rgba(255, 255, 255, .045);
+  --g-shadow: rgba(0, 0, 0, .5);
+  --g-shadow-lg: rgba(0, 0, 0, .66);
+  --g-sat: 150%;
+}
+
+[data-theme="mist"] {
+  --g-base: #eef1f3;
+  --bg-veil: rgba(243, 246, 248, .66);
+  --g-panel: rgba(255, 255, 255, .66);
+  --g-panel-2: rgba(255, 255, 255, .5);
+  --g-float: rgba(255, 255, 255, .92);
+  --g-sunken: rgba(233, 238, 242, .62);
+}
+
+[data-theme="forest"] {
+  --g-base: #141a16;
+  --bg-veil: rgba(8, 12, 9, .62);
+  --g-panel: rgba(28, 35, 30, .74);
+  --g-panel-2: rgba(34, 42, 36, .6);
+  --g-float: rgba(38, 46, 40, .94);
+  --g-sunken: rgba(255, 255, 255, .05);
+  --g-spec: rgba(255, 255, 255, .22);
+  --g-inner: rgba(255, 255, 255, .06);
+  --g-rim: rgba(255, 255, 255, .14);
+  --g-edge: rgba(255, 255, 255, .09);
+  --g-edge-2: rgba(255, 255, 255, .045);
+  --g-shadow: rgba(0, 0, 0, .5);
+  --g-shadow-lg: rgba(0, 0, 0, .66);
+}
+
+/* ---------- 1. 背景 ---------- */
+
+html,
+body {
+  background: var(--g-base);
+}
+
+/* 原来的彩色光团在这里停用：纯色底是这一版的设计前提 */
+body::before {
+  display: none;
+}
+
+body::after {
+  opacity: .055;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+  background: var(--g-base);
+  pointer-events: none;
+}
+
+.backdrop-media {
+  position: absolute;
+  inset: -2%;
+  width: 104%;
+  height: 104%;
+  object-fit: cover;
+  transform: translateZ(0);
+}
+
+.backdrop-image {
+  background-position: center;
+  background-repeat: no-repeat;
+  /* 静图慢慢推近，玻璃后面就有东西在动 */
+  animation: bg-drift 46s ease-in-out infinite alternate;
+}
+
+.backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-veil);
+  transition: opacity .3s var(--g-ease);
+}
+
+.backdrop-sheen {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 70% at 50% -18%, rgba(255, 255, 255, .05), transparent 62%);
+}
+
+[data-theme="graphite"] .backdrop-sheen,
+[data-theme="forest"] .backdrop-sheen {
+  background: radial-gradient(120% 70% at 50% -18%, rgba(255, 255, 255, .05), transparent 60%);
+}
+
+@keyframes bg-drift {
+  from { transform: scale(1.02) translate3d(0, 0, 0); }
+  to   { transform: scale(1.08) translate3d(-1%, -1%, 0); }
+}
+
+/* 有自定义背景时，玻璃再透一点，让画面能透上来 */
+html[data-bg="image"] .main,
+html[data-bg="video"] .main {
+  background-color: color-mix(in srgb, var(--g-panel) 62%, transparent);
+}
+
+/* ---------- 2. 玻璃表面在纯色底上的校正 ---------- */
+
+.main {
+  background-color: rgba(255, 255, 255, .34);
+  border: 1px solid var(--g-edge);
+  box-shadow:
+    inset 0 0 0 1px var(--g-rim),
+    inset 0 1px 0 var(--g-spec),
+    0 0 0 1px rgba(110, 86, 52, .06),
+    0 24px 60px -34px var(--g-shadow);
+}
+
+[data-theme="graphite"] .main {
+  background-color: rgba(30, 31, 33, .55);
+  box-shadow:
+    inset 0 0 0 1px var(--g-rim),
+    inset 0 1px 0 rgba(255, 255, 255, .07),
+    0 30px 70px -34px rgba(0, 0, 0, .8);
+}
+
+[data-theme="forest"] .main {
+  background-color: rgba(26, 33, 28, .55);
+}
+
+/* 卡片/面板：顶部一抹镜面，边缘一圈 1px 冷光 */
+.card,
+.hist-card,
+.panel,
+.theme-card,
+.preset,
+.shot-card,
+.ob-card {
+  box-shadow:
+    inset 0 1px 0 var(--g-spec),
+    inset 0 0 0 1px var(--g-rim),
+    0 12px 30px -22px var(--g-shadow);
+}
+
+/* ---------- 3. 液态交互 ---------- */
+
+[data-liquid] {
+  position: relative;
+  isolation: isolate;
+  will-change: scale;
+}
+
+/* 指针经过时的高光：跟随位置，像玻璃表面的一盏灯 */
+[data-liquid]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    130px 96px at var(--lx, 50%) var(--ly, 0%),
+    rgba(255, 255, 255, .55),
+    rgba(255, 255, 255, .16) 45%,
+    transparent 72%
+  );
+  opacity: 0;
+  transition: opacity .28s var(--g-ease);
+  mix-blend-mode: soft-light;
+}
+
+[data-liquid].liquid-hover::after {
+  opacity: 1;
+}
+
+[data-theme="graphite"] [data-liquid]::after,
+[data-theme="forest"] [data-liquid]::after {
+  background: radial-gradient(
+    130px 96px at var(--lx, 50%) var(--ly, 0%),
+    rgba(255, 255, 255, .30),
+    rgba(255, 255, 255, .08) 46%,
+    transparent 72%
+  );
+  mix-blend-mode: screen;
+}
+
+/* 按住时边缘收紧，像被指腹压了一下 */
+[data-liquid].liquid-press {
+  box-shadow:
+    inset 0 1px 0 var(--g-spec),
+    inset 0 0 0 1px var(--g-rim),
+    inset 0 3px 12px -6px rgba(0, 0, 0, .28),
+    0 4px 14px -10px var(--g-shadow);
+}
+
+/* 玻璃按钮：静止时也有一条上缘高光 */
+.btn,
+.view-switch button,
+.seg-btn,
+.send-btn,
+.icon-btn,
+.rail-start {
+  position: relative;
+  isolation: isolate;
+}
+
+/* ---------- 4. 设置面板（居中） ---------- */
+
+.drawer-mask {
+  background: rgba(18, 16, 14, .38);
+  -webkit-backdrop-filter: blur(14px) saturate(.85);
+  backdrop-filter: blur(14px) saturate(.85);
+  animation: lg-fade .22s var(--g-ease);
+}
+
+[data-theme="graphite"] .drawer-mask,
+[data-theme="forest"] .drawer-mask {
+  background: rgba(0, 0, 0, .5);
+}
+
+.drawer {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  width: min(1000px, 94vw);
+  height: min(700px, 90vh);
+  padding: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  border-radius: 24px;
+  overflow: hidden;
+  background-color: var(--g-float);
+  border: 1px solid var(--g-edge);
+  box-shadow:
+    inset 0 0 0 1px var(--g-rim),
+    inset 0 1px 0 var(--g-spec),
+    0 40px 100px -30px rgba(24, 20, 16, .45),
+    0 2px 10px rgba(24, 20, 16, .1);
+  transform: translate(-50%, -50%);
+  animation: lg-rise .52s var(--g-spring);
+}
+
+[data-theme="graphite"] .drawer,
+[data-theme="forest"] .drawer {
+  box-shadow:
+    inset 0 0 0 1px var(--g-rim),
+    inset 0 1px 0 rgba(255, 255, 255, .07),
+    0 50px 120px -30px rgba(0, 0, 0, .85),
+    0 2px 12px rgba(0, 0, 0, .5);
+}
+
+@keyframes lg-rise {
+  0%   { opacity: 0; transform: translate(-50%, -47%) scale(.955); }
+  62%  { opacity: 1; transform: translate(-50%, -50.4%) scale(1.006); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+@keyframes lg-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* DSH 骨架原来把设置做成了右侧抽屉，这里让它服从新的居中面板 */
+html[data-ui="dsh"] .drawer {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: min(1000px, 94vw);
+  height: min(700px, 90vh);
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--g-edge);
+  border-left: 1px solid var(--g-edge);
+  border-radius: 24px;
+  background: var(--g-float);
+  animation: lg-rise .52s var(--g-spring);
+}
+
+html[data-ui="dsh"] .drawer-body,
+html[data-ui="dsh"] .drawer-foot,
+html[data-ui="dsh"] .drawer-tabs {
+  grid-column: auto;
+  grid-row: auto;
+}
+
+html[data-ui="dsh"] .drawer-foot {
+  justify-content: flex-start;
+  padding: 12px 24px;
+}
+
+html[data-ui="dsh"] .drawer-foot .btn.primary {
+  margin-left: 0;
+}
+
+/* 左导航 */
+.settings-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 14px 10px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--g-edge);
+  background: color-mix(in srgb, var(--g-panel-2) 70%, transparent);
+}
+
+.settings-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: .01em;
+}
+
+.settings-nav-head svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.nav-group {
+  padding: 14px 10px 6px;
+  font-size: 10.5px;
+  letter-spacing: .12em;
+  color: var(--ink-3);
+  text-transform: uppercase;
+}
+
+.nav-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12.8px;
+  color: var(--ink-2);
+  text-align: left;
+  transition: color .2s var(--g-ease);
+}
+
+.nav-item svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  opacity: .72;
+}
+
+.nav-item:hover {
+  color: var(--ink);
+}
+
+.nav-item.active {
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+
+.nav-item.active svg {
+  opacity: 1;
+}
+
+/* 会滑动的选中镜片 */
+.nav-lens.no-anim { transition: none; }
+
+.nav-lens {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+  transition: transform .46s var(--g-spring), height .3s var(--g-ease);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.nav-lens::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .5), transparent 60%);
+  opacity: .5;
+}
+
+[data-theme="graphite"] .nav-lens::before,
+[data-theme="forest"] .nav-lens::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .12), transparent 60%);
+}
+
+.settings-nav-foot {
+  margin-top: auto;
+  padding: 14px 10px 2px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+/* 右内容 */
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--g-edge);
+}
+
+.settings-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+
+.settings-head .desc {
+  margin-top: 5px;
+  font-size: 11.8px;
+  line-height: 1.6;
+  color: var(--ink-3);
+  max-width: 60ch;
+}
+
+.settings-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.settings-head-actions .btn {
+  height: 30px;
+  font-size: 11.8px;
+  padding: 0 11px;
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 24px 26px;
+  scrollbar-gutter: stable;
+}
+
+.drawer-foot {
+  border-radius: 0 !important;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--g-edge);
+  background: color-mix(in srgb, var(--g-panel-2) 55%, transparent);
+}
+
+.drawer-foot .hint {
+  margin-right: auto;
+}
+
+/* 设置内容在更宽的容器里，两列表单可以展开了 */
+.drawer-body .grid2 {
+  gap: 16px;
+}
+
+/* 弹窗比原来的抽屉宽一倍，预设/主题卡要跟着放大，否则挤成一条 */
+.drawer-body .preset-grid {
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+}
+
+.drawer-body .ui-grid {
+  grid-template-columns: repeat(2, minmax(0, 216px));
+}
+
+.drawer-body .theme-list {
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+}
+
+/* 窄屏：导航折到顶部，横向滚动 */
+@media (max-width: 860px) {
+  .drawer {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    width: 94vw;
+    height: 88vh;
+    border-radius: 20px;
+  }
+
+  .settings-nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--g-edge);
+  }
+
+  .settings-nav-head,
+  .settings-nav-foot,
+  .nav-group {
+    display: none;
+  }
+
+  .nav-lens {
+    display: none;
+  }
+
+  .nav-item {
+    width: auto;
+    flex: 0 0 auto;
+    height: 32px;
+    padding: 0 11px;
+    white-space: nowrap;
+  }
+
+  .nav-item.active {
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+  }
+
+  .nav-item svg {
+    display: none;
+  }
+
+  .settings-head {
+    padding: 16px 18px 12px;
+  }
+
+  .drawer-body {
+    padding: 16px 18px 22px;
+  }
+
+  .drawer-foot {
+    padding: 10px 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  .drawer {
+    width: 96vw;
+    height: 92vh;
+  }
+
+  .settings-head .desc {
+    display: none;
+  }
+}
+
+/* ---------- 5. 背景设置卡片 ---------- */
+
+.bg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.bg-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  min-height: 92px;
+  border-radius: 12px;
+  border: 1px solid var(--g-edge);
+  background: var(--g-panel-2);
+  text-align: left;
+  transition: border-color .2s var(--g-ease), background .2s var(--g-ease), transform .3s var(--g-spring);
+}
+
+.bg-choice:hover {
+  transform: translateY(-1px);
+  border-color: var(--g-edge);
+  background: var(--g-float);
+}
+
+.bg-choice.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.bg-choice .swatch {
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--g-edge);
+  background: linear-gradient(135deg, #fffdfa, #ece7db);
+}
+
+.bg-choice .swatch.dark {
+  background: linear-gradient(135deg, #2a2b2d, #131415);
+}
+
+.bg-choice .swatch.media {
+  background:
+    linear-gradient(135deg, rgba(201, 100, 66, .35), rgba(90, 110, 160, .35)),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, .35) 0 6px, transparent 6px 12px);
+}
+
+.bg-choice .t {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.bg-choice .d {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.bg-preview {
+  position: relative;
+  height: 132px;
+  margin: 4px 0 14px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--g-edge);
+  background: var(--g-base);
+}
+
+.bg-preview img,
+.bg-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bg-preview .empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.bg-preview .tag {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  background: rgba(20, 18, 16, .55);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+
+.bg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.range-row {
+  display: grid;
+  grid-template-columns: 96px 1fr 46px;
+  align-items: center;
+  gap: 12px;
+  margin: 9px 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.range-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.range-row .val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+/* ---------- 6. 尊重减弱动效 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer,
+  .drawer-mask,
+  .backdrop-image,
+  .nav-lens {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  [data-liquid]::after {
+    display: none;
+  }
+}
+
+/* ---------- 7. 纯色底上的层次校正 ---------- */
+
+/* 原来给彩色光场准备的镜面渐变，在纯色底上会把面板洗成一片奶白；
+   这里压到只留顶部一线反光，卡片靠边线和投影立住。 */
+.topbar,
+.rail,
+.inspector,
+.panel,
+.card,
+.hist-card,
+.shot-card,
+.ob-card {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .03) 38%, rgba(255, 255, 255, 0) 72%);
+}
+
+[data-theme="graphite"] .topbar,
+[data-theme="graphite"] .rail,
+[data-theme="graphite"] .inspector,
+[data-theme="graphite"] .panel,
+[data-theme="graphite"] .card,
+[data-theme="graphite"] .hist-card,
+[data-theme="graphite"] .shot-card,
+[data-theme="graphite"] .ob-card,
+[data-theme="forest"] .topbar,
+[data-theme="forest"] .rail,
+[data-theme="forest"] .inspector,
+[data-theme="forest"] .panel,
+[data-theme="forest"] .card,
+[data-theme="forest"] .hist-card,
+[data-theme="forest"] .shot-card,
+[data-theme="forest"] .ob-card {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 60%);
+}
+
+.card,
+.hist-card,
+.panel {
+  border-color: rgba(31, 30, 29, .10);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .9),
+    0 1px 1px rgba(48, 42, 33, .04),
+    0 16px 34px -26px rgba(48, 42, 33, .40);
+}
+
+[data-theme="graphite"] .card,
+[data-theme="graphite"] .hist-card,
+[data-theme="graphite"] .panel,
+[data-theme="forest"] .card,
+[data-theme="forest"] .hist-card,
+[data-theme="forest"] .panel {
+  border-color: rgba(255, 255, 255, .08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .07),
+    0 1px 1px rgba(0, 0, 0, .3),
+    0 18px 36px -26px rgba(0, 0, 0, .9);
+}
+
+/* 侧栏比主区略暗一点，三栏才有前后关系 */
+.rail {
+  background-color: color-mix(in srgb, var(--g-panel) 82%, transparent);
+}
+
+.inspector {
+  background-color: color-mix(in srgb, var(--g-panel) 74%, transparent);
+}
+
+/* 有自定义背景时把面板再放开一点，画面才透得上来；
+   文字仍由卡片自身的不透明度和遮罩保底。 */
+html[data-bg="image"] .main,
+html[data-bg="video"] .main {
+  background-color: rgba(255, 255, 255, .26);
+}
+
+html[data-bg="image"] .card,
+html[data-bg="image"] .hist-card,
+html[data-bg="image"] .panel,
+html[data-bg="video"] .card,
+html[data-bg="video"] .hist-card,
+html[data-bg="video"] .panel {
+  background-color: rgba(255, 255, 255, .70);
+}
+
+[data-theme="graphite"][data-bg="image"] .main,
+[data-theme="graphite"][data-bg="video"] .main,
+[data-theme="forest"][data-bg="image"] .main,
+[data-theme="forest"][data-bg="video"] .main {
+  background-color: rgba(24, 25, 26, .42);
+}
+
+[data-theme="graphite"][data-bg="image"] .card,
+[data-theme="graphite"][data-bg="video"] .card,
+[data-theme="forest"][data-bg="image"] .card,
+[data-theme="forest"][data-bg="video"] .card {
+  background-color: rgba(31, 32, 34, .70);
+}

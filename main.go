@@ -35,7 +35,7 @@ import (
 var webAssets embed.FS
 
 var (
-	version   = "1.2.13"
+	version   = "1.2.14"
 	buildTime = "dev"
 )
 

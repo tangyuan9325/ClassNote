@@ -179,11 +179,16 @@ func (s *Server) RefreshClient() (llm.Client, error) {
 func (s *Server) routes() {
 	m := s.mux
 	m.HandleFunc("/", s.handleIndex)
-	m.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(s.webFS))))
+	// 前端构建产物在 web/assets/ 下；URL 前缀 /assets/ 直接映射到该目录。
+	m.Handle("/assets/", http.StripPrefix("/", http.FileServer(http.FS(s.webFS))))
 
 	m.HandleFunc("/api/bootstrap", s.handleBootstrap)
 	m.HandleFunc("/api/config", s.handleConfig)
 	m.HandleFunc("/api/config/reset", s.handleConfigReset)
+	m.HandleFunc("/api/config/reveal", s.handleConfigReveal)
+	m.HandleFunc("/api/ui/background", s.handleBackgroundUpload)
+	m.HandleFunc("/api/ui/background/clear", s.handleBackgroundClear)
+	m.HandleFunc("/api/ui/background/file", s.handleBackgroundFile)
 	m.HandleFunc("/api/env", s.handleEnv)
 	m.HandleFunc("/api/dialog/file", s.handleFileDialog)
 	m.HandleFunc("/api/provider/presets", s.handlePresets)
